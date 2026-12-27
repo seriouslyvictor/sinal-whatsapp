@@ -1,0 +1,109 @@
+# Production stack, deployed by Coolify (Docker Compose build pack).
+#
+# This project owns only the app, the campaign worker and Redis. PostgreSQL and
+# Evolution Go are separate services, reached by URL. When they run
+# on the same Coolify server, enable "Connect To Predefined Network" and point
+# DATABASE_URL / EVOLUTION_API_URL at their container names.
+#
+# ${VAR:?} is required (Coolify flags it until set). SERVICE_* values are
+# generated and stored by Coolify. Setup and demo steps: docs/deploy.md.
+
+services:
+  # Applies Prisma migrations once per deploy; app and worker wait for it.
+  migrate:
+    build:
+      context: .
+      target: migrate
+    command: ["node_modules/.bin/prisma", "migrate", "deploy"]
+    environment:
+      DATABASE_URL: ${DATABASE_URL:?}
+    healthcheck:
+      disable: true
+    restart: "no"
+    exclude_from_hc: true
+
+  app:
+    build:
+      context: .
+      target: app
+    environment:
+      # The daily Limite de envio resets at local midnight.
+      TZ: America/Sao_Paulo
+      # Public URL; the domain set in Coolify's UI flows into this variable.
+      SERVICE_URL_APP_3000:
+      AUTH_URL: ${SERVICE_URL_APP}
+      AUTH_SECRET: ${SERVICE_PASSWORD_64_AUTH}
+      OPERATOR_USERNAME: ${OPERATOR_USERNAME:-equipe}
+      OPERATOR_PASSWORD: ${OPERATOR_PASSWORD:?}
+      DATABASE_URL: ${DATABASE_URL:?}
+      REDIS_URL: redis://sinal-redis:6379
+      MESSAGING_PROVIDER: ${MESSAGING_PROVIDER:-evolution}
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      META_ACCESS_TOKEN: ${META_ACCESS_TOKEN:-}
+      META_PHONE_NUMBER_ID: ${META_PHONE_NUMBER_ID:-}
+      META_BUSINESS_ACCOUNT_ID: ${META_BUSINESS_ACCOUNT_ID:-}
+      META_APP_SECRET: ${META_APP_SECRET:-}
+      META_WEBHOOK_VERIFY_TOKEN: ${META_WEBHOOK_VERIFY_TOKEN:-}
+      # The Assistente: a provider key turns it on. The app only: the worker never calls the model.
+      ASSISTANT_PROVIDER: ${ASSISTANT_PROVIDER:-google}
+      ASSISTANT_MODEL: ${ASSISTANT_MODEL:-}
+      ASSISTANT_BASE_URL: ${ASSISTANT_BASE_URL:-}
+      ASSISTANT_API_KEY: ${ASSISTANT_API_KEY:-}
+      GOOGLE_GENERATIVE_AI_API_KEY: ${GOOGLE_GENERATIVE_AI_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      ANTHROPIC_API_KEY: ${ANTHROPIC_API_KEY:-}
+      # The webhook URL defaults to AUTH_URL + /api/webhooks/evolution.
+      EVOLUTION_WEBHOOK_SECRET: ${SERVICE_PASSWORD_WEBHOOK}
+      CAMPAIGN_RECIPIENT_CAP: ${CAMPAIGN_RECIPIENT_CAP:-60}
+      DAILY_SEND_CAP: ${DAILY_SEND_CAP:-}
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      sinal-redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # Own image (bundled worker). No HTTP, never exposed. Its read-only queue
+  # dashboard listens on 127.0.0.1:3001 inside the container (user "admin").
+  worker:
+    build:
+      context: .
+      target: worker
+    command: ["node", "dist/campaign-worker.cjs"]
+    environment:
+      TZ: America/Sao_Paulo
+      DATABASE_URL: ${DATABASE_URL:?}
+      REDIS_URL: redis://sinal-redis:6379
+      MESSAGING_PROVIDER: ${MESSAGING_PROVIDER:-evolution}
+      EVOLUTION_API_URL: ${EVOLUTION_API_URL:-}
+      EVOLUTION_API_KEY: ${EVOLUTION_API_KEY:-}
+      META_ACCESS_TOKEN: ${META_ACCESS_TOKEN:-}
+      META_PHONE_NUMBER_ID: ${META_PHONE_NUMBER_ID:-}
+      QUEUE_DASHBOARD_PASSWORD: ${SERVICE_PASSWORD_DASHBOARD}
+    healthcheck:
+      disable: true
+    depends_on:
+      migrate:
+        condition: service_completed_successfully
+      sinal-redis:
+        condition: service_healthy
+    restart: unless-stopped
+
+  # BullMQ queue: campaign ticks are delayed jobs, persisted with AOF. The name is
+  # unique on purpose: on Coolify's shared network a plain "redis" can resolve to
+  # another project's Redis.
+  sinal-redis:
+    image: redis:7-alpine
+    command: ["redis-server", "--appendonly", "yes"]
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+    restart: unless-stopped
+
+volumes:
+  redis_data:

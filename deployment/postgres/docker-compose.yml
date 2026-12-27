@@ -1,0 +1,27 @@
+name: sinal-postgres
+
+# Sinal's own PostgreSQL, run as a separate project: the app
+# reaches it only by DATABASE_URL, as it would a managed database. Its data volume is permanent; `pnpm run db:init:dev` creates
+# the databases (sinal for the app, sinal_test for the integration
+# suite). Port 5433 leaves 5432 free for any Postgres already on the host.
+services:
+  postgres:
+    container_name: sinal_postgres
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+      TZ: America/Sao_Paulo
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-5433}:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER}"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  postgres_data:

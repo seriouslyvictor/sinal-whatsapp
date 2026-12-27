@@ -1,0 +1,339 @@
+// WhatsApp Automation Campaign Database Schema
+// Docs: https://pris.ly/d/prisma-schema
+
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+// ===================================================================
+// Campaign Status Enum
+// ===================================================================
+enum CampaignStatus {
+  DRAFT
+  PENDING
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+  FAILED
+}
+
+// ===================================================================
+// Message Status Enum
+// ===================================================================
+enum MessageStatus {
+  PENDING
+  QUEUED
+  SENT
+  DELIVERED
+  READ
+  FAILED
+  SKIPPED
+}
+
+// ===================================================================
+// Campaign Model - Stores campaign configuration and stats
+// ===================================================================
+model Campaign {
+  id             String        @id @default(uuid())
+  senderNumberId String?       @map("sender_number_id") @db.VarChar(255)
+  senderNumber   SenderNumber? @relation(fields: [senderNumberId], references: [id], onDelete: SetNull)
+  senderPhone    String?       @map("sender_phone") @db.VarChar(20)
+  name           String        @db.VarChar(255)
+
+  // The Modelo de mensagem this Envio sends (no free text)
+  templateId String   @map("template_id")
+  template   Template @relation(fields: [templateId], references: [id])
+
+  // Account that created the Envio (the shared account for now)
+  createdBy String @map("created_by")
+
+  // Retry configuration
+  autoRetry  Boolean @default(false) @map("auto_retry")
+  maxRetries Int     @default(3) @map("max_retries")
+  retryDelay Int     @default(5) @map("retry_delay") // minutes
+
+  // Status tracking
+  status         CampaignStatus @default(DRAFT)
+  totalContacts  Int            @default(0) @map("total_contacts")
+  sentCount      Int            @default(0) @map("sent_count")
+  deliveredCount Int            @default(0) @map("delivered_count")
+  readCount      Int            @default(0) @map("read_count")
+  failedCount    Int            @default(0) @map("failed_count")
+  skippedCount   Int            @default(0) @map("skipped_count")
+
+  // Timestamps
+  createdAt   DateTime  @default(now()) @map("created_at")
+  updatedAt   DateTime  @updatedAt @map("updated_at")
+  startedAt   DateTime? @map("started_at")
+  completedAt DateTime? @map("completed_at")
+
+  // Planilha mapping: Variable (Campo) name -> column header, and the phone column
+  columnMapping Json?   @map("column_mapping")
+  phoneColumn   String? @map("phone_column")
+  // Shared Values (Mesmo valor para todos): Campo name -> the value every Recipient gets; null when none
+  sharedValues  Json?   @map("shared_values")
+  // Opened from an Assistente handoff, so a wrong notice can be traced and
+  // use counted. Only the fact: none of the conversation is stored.
+  preparedByAssistant Boolean @default(false) @map("prepared_by_assistant")
+
+  // Campaign runner correlation
+  runId String? @map("run_id")
+
+  // Relations
+  messages Message[]
+  events   CampaignEvent[]
+
+  @@index([status])
+  @@index([createdAt])
+  @@index([templateId])
+  @@map("campaigns")
+}
+
+// ===================================================================
+// Message Model - Individual messages within a campaign
+// ===================================================================
+model Message {
+  id         String @id @default(uuid())
+  campaignId String @map("campaign_id")
+
+  // Contact information
+  phone      String  @db.VarChar(20)
+  name       String? @db.VarChar(255)
+  customData Json?   @map("custom_data") // Dynamic fields from XLS
+
+  // Rendered message (after placeholder replacement)
+  renderedMessage String? @map("rendered_message") @db.Text
+
+  // Status tracking
+  status          MessageStatus @default(PENDING)
+  messageId       String?       @map("message_id") // Provider message ID
+  // Set just before the provider is called. With no messageId it means the
+  // send may have gone out unconfirmed, so it is never repeated.
+  sendAttemptedAt DateTime?     @map("send_attempted_at")
+
+  // Timestamps
+  createdAt   DateTime  @default(now()) @map("created_at")
+  sentAt      DateTime? @map("sent_at")
+  deliveredAt DateTime? @map("delivered_at")
+  readAt      DateTime? @map("read_at")
+
+  // Error handling
+  errorMessage String?   @map("error_message") @db.Text
+  skipReason   String?   @map("skip_reason") @db.VarChar(64)
+  retryCount   Int       @default(0) @map("retry_count")
+  lastRetryAt  DateTime? @map("last_retry_at")
+  // The provider refused the Recipient for good (no WhatsApp on the number), so
+  // neither a retry nor Tentar novamente sends this Message again.
+  recipientUnreachable Boolean @default(false) @map("recipient_unreachable")
+
+  // Relations
+  campaign Campaign        @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  events   CampaignEvent[]
+
+  @@index([campaignId])
+  @@index([status])
+  @@index([phone])
+  @@index([messageId])
+  @@index([sentAt, status])
+  @@index([campaignId, status])
+  @@map("messages")
+}
+
+// ===================================================================
+// Template Model - Reusable message templates
+// ===================================================================
+enum TemplateCategory {
+  UTILITY
+}
+
+enum TemplateTopic {
+  CADASTRO
+  AGENDA
+  EVENTOS
+  FINANCEIRO
+  DOCUMENTOS
+  AVISOS_GERAIS
+}
+
+enum TemplateApprovalStatus {
+  PENDING
+  APPROVED
+  REJECTED
+}
+
+model Template {
+  id                String                 @id @default(uuid())
+  name              String                 @db.VarChar(512)
+  // The name while the Template is active, NULL once archived: keeps active names
+  // unique and lets an archived Template's name be used again.
+  activeName        String?                @unique @map("active_name") @db.VarChar(512)
+  // Set when an Operator excludes a Template some Envio used; hidden from then on.
+  archivedAt        DateTime?              @map("archived_at")
+  // Message text with {{campo}} placeholders
+  body              String                 @db.Text
+  // [{ name, example }] in order of first appearance in the body
+  variables         Json
+  category          TemplateCategory       @default(UTILITY)
+  // The school demand it serves (Assunto), for grouping Modelos
+  topic             TemplateTopic          @default(AVISOS_GERAIS)
+  approvalStatus    TemplateApprovalStatus @map("approval_status")
+  // true when the app (not the Messaging Provider) approved it
+  approvalSimulated Boolean                @default(false) @map("approval_simulated")
+  // The one optional fixed image, sent with the body as its caption. Bytes live
+  // here because the worker is a separate process and there is no object storage.
+  imageData         Bytes?                 @map("image_data")
+  imageType         String?                @map("image_type") @db.VarChar(32)
+  createdAt         DateTime               @default(now()) @map("created_at")
+  updatedAt         DateTime               @updatedAt @map("updated_at")
+
+  campaigns Campaign[]
+
+  @@map("templates")
+}
+
+// ===================================================================
+// Blocklist Model - Contacts that should not receive messages
+// ===================================================================
+enum BlocklistSource {
+  OPT_OUT_BUTTON
+  OPT_OUT_KEYWORD
+  MANUAL
+}
+
+model Blocklist {
+  id      String          @id @default(uuid())
+  phone   String          @unique @db.VarChar(20)
+  name    String?         @db.VarChar(255)
+  reason  String?         @db.VarChar(255)
+  // How the number got here: the Recipient opted out, or someone added it
+  source  BlocklistSource @default(MANUAL)
+  addedAt DateTime        @default(now()) @map("added_at")
+
+  @@index([phone])
+  @@map("blocklist")
+}
+
+// Durable record of a number taken off the Blocklist; outlives the row
+model BlocklistRemoval {
+  id            String          @id @default(uuid())
+  phone         String          @db.VarChar(20)
+  // How the number originally entered the list
+  source        BlocklistSource
+  // The original Motivo, if any
+  reason        String?         @db.VarChar(255)
+  addedAt       DateTime        @map("added_at")
+  removedAt     DateTime        @default(now()) @map("removed_at")
+  justification String?         @db.VarChar(500)
+
+  @@index([phone])
+  @@map("blocklist_removals")
+}
+
+// Append-only audit trail for Campaign runner lifecycle events.
+model CampaignEvent {
+  id         String   @id @default(uuid())
+  campaignId String   @map("campaign_id")
+  messageId  String?  @map("message_id")
+  runId      String   @map("run_id")
+  type       String   @db.VarChar(64)
+  level      String   @db.VarChar(16)
+  message    String   @db.Text
+  data       Json
+  createdAt  DateTime @default(now()) @map("created_at")
+
+  campaign        Campaign @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  campaignMessage Message? @relation(fields: [messageId], references: [id], onDelete: SetNull)
+
+  @@index([campaignId, createdAt])
+  @@index([runId, createdAt])
+  @@index([createdAt])
+  @@map("campaign_events")
+}
+
+// Institutional numbers. Credentials and pairing artifacts stay server-side;
+// the connection module returns only its explicit browser-safe view.
+model SenderNumber {
+  id                String     @id @default(uuid()) @db.VarChar(255)
+  provider          String     @default("evolution") @db.VarChar(50)
+  active            Boolean    @default(false)
+  providerAccountId String?    @unique @map("provider_account_id") @db.VarChar(255)
+  credentials       Json       @default("{}")
+  phone             String?    @db.VarChar(20)
+  connected         Boolean    @default(false)
+  checkedAt         DateTime?  @map("checked_at")
+  generation        Int        @default(0)
+  requestId         String?    @map("request_id")
+  method            String?
+  requestedPhone    String?    @map("requested_phone") @db.VarChar(20)
+  challenge         Json?
+  retryAt           DateTime?  @map("retry_at")
+  leaseId           String?    @map("lease_id")
+  leaseUntil        DateTime?  @map("lease_until")
+  // Earliest moment this number may send again, across every Envio on it
+  nextSendAt        DateTime?  @map("next_send_at")
+  // The pairing's answer to "Este número é novo ou foi pouco usado…?"; applied
+  // only to a phone with no WarmUp yet
+  warmUpRequested   Boolean    @default(true) @map("warm_up_requested")
+  createdAt         DateTime   @default(now()) @map("created_at")
+  updatedAt         DateTime   @updatedAt @map("updated_at")
+  campaigns         Campaign[]
+
+  @@map("sender_numbers")
+}
+
+// The Warm-up belongs to the phone, not the pairing: re-pairing the same phone
+// keeps its progress. startedAt null: the number was paired without Warm-up.
+model WarmUp {
+  phone     String    @id @db.VarChar(20)
+  startedAt DateTime? @map("started_at")
+  createdAt DateTime  @default(now()) @map("created_at")
+
+  @@map("warm_ups")
+}
+
+// ===================================================================
+// PendingMessageStatus - A status that arrived before its Message could be matched
+// ===================================================================
+// Meta assigns the provider message id and the executor stores it only after the
+// send returns, so a delivered/read/failed webhook can beat it. The status is held
+// here and applied when the id is stored; unmatched rows are pruned after minutes.
+// What the Messaging Provider reported about the Número de envio's connection:
+// disconnects, logouts and bans, with the provider's code and reason. Kept here
+// because the provider's own logs rotate. A repeat of the same event within an
+// hour bumps lastSeenAt and repeats instead of adding a row, so a reconnect loop
+// stays one row and firstSeenAt keeps when it started.
+model SenderConnectionEvent {
+  id                String    @id @default(uuid())
+  providerAccountId String    @map("provider_account_id") @db.VarChar(255)
+  phone             String?   @db.VarChar(20)
+  // connected | disconnected | logged-out | temporary-ban | connect-failure
+  state             String    @db.VarChar(32)
+  code              Int?
+  reason            String?   @db.Text
+  banExpiresAt      DateTime? @map("ban_expires_at")
+  firstSeenAt       DateTime  @map("first_seen_at")
+  lastSeenAt        DateTime  @map("last_seen_at")
+  repeats           Int       @default(1)
+
+  @@index([providerAccountId, state, lastSeenAt], map: "sender_connection_events_account_state_idx")
+  @@index([firstSeenAt])
+  @@map("sender_connection_events")
+}
+
+model PendingMessageStatus {
+  id                String   @id @default(uuid())
+  providerMessageId String   @map("provider_message_id") @db.VarChar(255)
+  status            String   @db.VarChar(16) // SENT | DELIVERED | READ | FAILED
+  reason            String?  @db.Text
+  occurredAt        DateTime @map("occurred_at")
+  receivedAt        DateTime @default(now()) @map("received_at")
+
+  @@index([providerMessageId])
+  @@index([receivedAt])
+  @@map("pending_message_statuses")
+}

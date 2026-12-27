@@ -1,0 +1,46 @@
+name: sinal-local
+
+# Local overlay for the production stack: `pnpm run local:up` runs
+# docker-compose.yaml (the same image, migrate job, app, worker and Redis that
+# Coolify deploys) plus this file, through deployment/local-stack.mjs. It only
+# adds what Coolify would provide:
+# loopback ports, and the URLs of the separate services, which live on the host
+# here instead of on Coolify's network:
+#   - PostgreSQL: deployment/postgres (`pnpm run db:up`), Sinal's own
+#   - Evolution Go: deployment/evolution-go (`pnpm run evolution:start`)
+# Evolution Go calls the webhook through host.docker.internal, the way it calls
+# the public domain in production.
+
+x-database: &database
+  DATABASE_URL: postgresql://${POSTGRES_USER}:${POSTGRES_PASSWORD}@host.docker.internal:${POSTGRES_PORT:-5433}/sinal?schema=public
+x-host-services: &host-services
+  <<: *database
+  EVOLUTION_API_URL: ${EVOLUTION_URL_FROM_DOCKER:-http://host.docker.internal:8080}
+
+services:
+  migrate:
+    image: sinal-migrate:local
+    environment:
+      <<: *database
+
+  app:
+    image: sinal-app:local
+    ports:
+      - "127.0.0.1:3000:3000"
+    environment:
+      <<: *host-services
+      EVOLUTION_WEBHOOK_URL: http://host.docker.internal:3000/api/webhooks/evolution
+
+  worker:
+    image: sinal-worker:local
+    ports:
+      # The read-only queue dashboard (user "admin"), on loopback only.
+      - "127.0.0.1:3001:3001"
+    environment:
+      <<: *host-services
+      QUEUE_DASHBOARD_HOST: 0.0.0.0
+
+  # Published so `pnpm run dev` and `pnpm run worker` share this queue.
+  sinal-redis:
+    ports:
+      - "127.0.0.1:6379:6379"

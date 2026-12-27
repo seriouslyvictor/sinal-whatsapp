@@ -1,0 +1,43 @@
+# Evolution Go for a development machine, with a database of its own.
+#   pnpm run evolution:start
+# Its key is EVOLUTION_API_KEY from .env. Until its license is activated at
+# http://localhost:8080/manager/login it answers every call with 503.
+#
+# Evolution Go is not WhatsApp's official API: WhatsApp can restrict or ban a
+# number that sends through it. See "Duas formas de enviar" in README.md.
+name: sinal-evolution
+
+services:
+  db:
+    image: postgres:16-alpine
+    environment: { POSTGRES_USER: evo, POSTGRES_PASSWORD: evo, POSTGRES_DB: evo_auth }
+    configs:
+      - source: second-database
+        target: /docker-entrypoint-initdb.d/second-database.sql
+    volumes: [db:/var/lib/postgresql/data]
+    healthcheck: { test: pg_isready -U evo -d evo_users, interval: 3s, retries: 20 }
+
+  api:
+    image: evoapicloud/evolution-go:0.7.2
+    depends_on: { db: { condition: service_healthy } }
+    ports: ["127.0.0.1:8080:8080"]
+    environment:
+      - SERVER_PORT=8080
+      - CLIENT_NAME=sinal
+      - GLOBAL_API_KEY=${EVOLUTION_API_KEY:?missing in .env}
+      - POSTGRES_AUTH_DB=postgresql://evo:evo@db:5432/evo_auth?sslmode=disable
+      - POSTGRES_USERS_DB=postgresql://evo:evo@db:5432/evo_users?sslmode=disable
+      # Reconnect a paired number after a restart.
+      - CONNECT_ON_STARTUP=true
+      # Sinal keeps its own history and only needs events about its own notices.
+      - DATABASE_SAVE_MESSAGES=false
+      - WEBHOOK_FILES=false
+      - EVENT_IGNORE_GROUP=true
+      - EVENT_IGNORE_STATUS=true
+
+configs:
+  second-database:
+    content: CREATE DATABASE evo_users;
+
+volumes:
+  db:

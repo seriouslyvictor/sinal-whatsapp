@@ -1,0 +1,11 @@
+{
+  "name": "sinal-migrate",
+  "private": true,
+  "dependencies": {
+    "prisma": "7.10.1",
+    "dotenv": "17.2.3"
+  },
+  "overrides": {
+    "effect": "^3.22.1"
+  }
+}
