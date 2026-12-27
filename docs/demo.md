@@ -34,4 +34,4 @@ Pages on the same domain can show the demo in a frame. Other sites cannot.
 
 ## Test it
 
-`pnpm run test:e2e:demo` builds the demo under `/sinal` and walks through it in a browser. It fails if any page asks a server for data. Set `PLAYWRIGHT_CHANNEL=chrome` to use the installed Chrome.
+`pnpm run test:e2e:demo` builds the demo under `/sinal` and walks through it in a browser. It fails if any page asks a server for data. Set `DEMO_URL=https://example.com` to test a published demo instead. Set `PLAYWRIGHT_CHANNEL=chrome` to use the installed Chrome.

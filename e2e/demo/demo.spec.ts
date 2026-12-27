@@ -5,7 +5,7 @@ function watch(page: Page): string[] {
   const problems: string[] = [];
   page.on("request", (request) => {
     const url = new URL(request.url());
-    if (url.pathname.includes("/api/") || (url.protocol !== "data:" && url.protocol !== "blob:" && url.hostname !== "localhost")) {
+    if (url.pathname.includes("/api/") || (url.protocol !== "data:" && url.protocol !== "blob:" && url.hostname !== new URL(process.env.DEMO_URL ?? "http://localhost").hostname)) {
       problems.push(`request: ${request.method()} ${request.url()}`);
     }
   });
