@@ -47,7 +47,8 @@ export function inspectRouteManifest(nextDir, manifestRelPath) {
   for (const mod of Object.values(manifest.clientModules)) {
     for (const chunk of mod.chunks || []) {
       if (typeof chunk === "string" && chunk.endsWith(".js")) {
-        chunkPaths.add(chunk.replace(/^\/?_next\//, ""));
+        // A base path comes before /_next/.
+        chunkPaths.add(chunk.replace(/^.*?_next\//, ""));
       }
     }
   }

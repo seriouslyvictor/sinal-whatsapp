@@ -12,7 +12,7 @@ export const CAPTURED = {
     messages: [{ id: wamid, message_status: "accepted" }],
   }),
   /** GET /{phone-number-id}?fields=status */
-  phoneStatus: { status: "CONNECTED", id: "100000000000001" },
+  phoneStatus: { status: "CONNECTED", id: "100000000000001", display_phone_number: "+55 11 98765-4300" },
   /** HTTP 404: the Template doesn't exist in that language. */
   templateMissing: {
     error: {
