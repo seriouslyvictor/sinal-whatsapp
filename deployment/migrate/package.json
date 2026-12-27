@@ -2,7 +2,7 @@
   "name": "sinal-migrate",
   "private": true,
   "dependencies": {
-    "prisma": "7.10.1",
+    "prisma": "8.0.1",
     "dotenv": "17.2.3"
   },
   "overrides": {
